@@ -1,0 +1,850 @@
+---
+title: "Health Tracker Dashboard"
+subtitle: "Reference Framework — Reusable Blueprint for Disease Surveillance Dashboards in R Shiny"
+date: today
+author: "Health Tracker Team"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-title: "Contents"
+    toc-location: left
+    theme: cosmo
+    code-fold: false
+    code-tools: true
+    highlight-style: github
+    smooth-scroll: true
+    anchor-sections: true
+    number-sections: true
+    df-print: kable
+execute:
+  eval: false
+  echo: true
+---
+
+> **How to use this document.** Open it alongside any new health tracker project. Work through the [New Tracker Checklist](#new-tracker-checklist) top-to-bottom, copy patterns from the [Key Code Patterns](#key-code-patterns) section, and refer to the [Design System](#design-system) for all visual decisions. Never guess at hex values or spacing — they are all here.
+
+---
+
+# What This Framework Delivers
+
+| Capability | Implementation |
+|---|---|
+| Live CDC / public-health data | `httr2` API fetch with on-disk RDS cache |
+| Filterable reactive data pipeline | Shiny module chain (cache → filters → views) |
+| US state choropleth map | `leaflet` + `sf` / `tigris` simplified geometry |
+| Interactive trend charts | `ggplot2` + `plotly` (cumulative YTD + weekly counts) |
+| PDF surveillance report | `rmarkdown` parameterised knit triggered from Shiny |
+| Searchable full dataset table | `DT` with CSV export |
+| Clean minimal UI | `bs4Dash` + `bs4Dashkit` + hand-rolled CSS design system |
+
+---
+
+# R Package Stack
+
+## Core UI
+
+| Package | Role |
+|---|---|
+| `shiny` | Reactivity engine and server |
+| `bs4Dash` | AdminLTE3-based shell — sidebar, navbar, boxes, tabs |
+| `bs4Dashkit` | Sidebar brand mode, navbar centering, theme presets |
+| `bslib` | Bootstrap 4 theming utilities |
+| `shinycssloaders` | Per-output loading spinners (`withSpinner`) |
+| `shinyjs` | DOM enable/disable, show/hide, JS `setTimeout` delays |
+| `shinybusy` | Full-page modal spinner for blocking operations (PDF) |
+
+## Data
+
+| Package | Role |
+|---|---|
+| `httr2` | CDC Socrata API requests with retry / timeout |
+| `tidyverse` | `dplyr`, `tidyr`, `stringr`, `ggplot2`, `lubridate` |
+| `scales` | Number formatting (`comma`, `percent`) |
+| `DT` | Interactive datatable with server-side processing |
+
+## Visualisation
+
+| Package | Role |
+|---|---|
+| `plotly` | `ggplotly()` wrappers for interactive trend charts |
+| `leaflet` | Interactive map — polygon layers, legend, tooltips |
+| `sf` | Spatial data manipulation |
+| `tigris` | US state TIGER/Line shapefiles |
+| `rmapshaper` | Polygon simplification (`ms_simplify`) — reduces file size |
+
+## Reporting
+
+| Package | Role |
+|---|---|
+| `rmarkdown` | Parameterised PDF knitting |
+| `glue` | String interpolation in report narrative |
+| `htmltools` | HTML construction for map tooltips and custom UI elements |
+
+---
+
+# File Structure
+
+```
+app.R                          # Entry point: UI + server + home + about tabs
+R/
+  globals.R                    # Package load, constants, helper functions
+  styles.R                     # app_titles (bs4Dashkit) + app_css (HTML string)
+  data_utils.R                 # CDC API fetch, cache read/write, column normalisation
+  map_utils.R                  # sf geometry download + disk cache
+  report_utils.R               # rmarkdown knit wrapper, email draft builder
+  mod_cache.R                  # "Data Source" tab — status, refresh, download
+  mod_filters.R                # Global sidebar filters (year, week, area, condition)
+  mod_dashboard.R              # Graph View — KPI strip + cumulative + weekly charts
+  mod_map.R                    # Map tab — leaflet choropleth with scope/state controls
+  mod_explorer.R               # Data Explorer tab — full DT table
+  mod_reports.R                # Reports tab — PDF / email workflow
+data_cache/                    # Auto-created; RDS data + meta files
+map_cache/                     # Auto-created; simplified sf geometry RDS
+reports/                       # Auto-created; PDF output destination
+```
+
+::: {.callout-note}
+## Naming conventions
+- Module files: `mod_<name>.R` — always exports `mod_<name>_ui(id)` and `mod_<name>_server(id, ...)`
+- Reactive inputs from other modules: passed as reactive expressions (`r_filtered`, `r_latest`, `r_meta`)
+- Constants: `SCREAMING_SNAKE_CASE` — e.g. `CDC_API_URL`, `DATA_CACHE_FILE`
+- Helper functions: `snake_case` verb — e.g. `clean_num()`, `sum_num()`, `num_vec()`
+:::
+
+---
+
+# Design System {#design-system}
+
+## Color Palette
+
+```css
+/* ── Backgrounds ─────────────────────────────── */
+--bg:           #f5f5f7;   /* page background                */
+--surface:      #ffffff;   /* cards, inputs                  */
+--sidebar-bg:   #f7fbfe;   /* sidebar panel                  */
+
+/* ── Borders ─────────────────────────────────── */
+--border:       #e5e5ea;   /* default card / input border    */
+--border-soft:  #dcebf5;   /* sidebar border                 */
+
+/* ── Text ────────────────────────────────────── */
+--text:         #1c1c28;   /* primary                        */
+--text-muted:   #8a8aa0;   /* labels, notes, placeholders    */
+--text-mid:     #4a4a6a;   /* secondary data values          */
+
+/* ── Accent ──────────────────────────────────── */
+--accent:       #2f6f8f;   /* active nav, chart blue, map hover */
+--accent-hover: #eaf4fb;   /* sidebar nav hover background   */
+
+/* ── Metric tile value colours (positional) ──── */
+--metric-1:     #2f6f8f;   /* blue  — YTD / primary count    */
+--metric-2:     #8a5a00;   /* amber — current week           */
+--metric-3:     #2f7d5c;   /* green — area / state count     */
+--metric-4:     #5d5d76;   /* slate — cache / secondary      */
+```
+
+## Callout Color Variants
+
+Apply a modifier class alongside `info-callout` to colour a panel:
+
+| Class | Background | Border | Semantic use |
+|---|---|---|---|
+| `callout-overview` | `#f3f9fc` | `#d7ebf5` | General / primary information (blue) |
+| `callout-clinical` | `#fff8ec` | `#f2dfbd` | Caution, warnings, caveats (amber) |
+| `callout-geography` | `#f0faf5` | `#cfe9dc` | Technical detail, code, data (green) |
+| `callout-prevention` | `#f4f9ff` | `#d8e9fa` | Reference, definitions (light blue) |
+| `callout-navigate` | `#f7f6fb` | `#e2def0` | Navigation, purpose, scope (purple) |
+
+## Typography
+
+```
+Font stack:       -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif
+Smoothing:        -webkit-font-smoothing: antialiased
+
+Page hero title:  1.25rem  700  #1c1c28  letter-spacing: -0.01em
+Card title:       0.875rem 600  #1c1c28  letter-spacing:  0.01em
+Metric value:     1.9rem   700  <variant> letter-spacing: -0.03em
+Metric label:     0.7rem   600  uppercase  letter-spacing: 0.07em  #8a8aa0
+Body / notes:     0.875rem 400  #4a4a6a  line-height: 1.65
+Small / muted:    0.82rem  400  #8a8aa0
+```
+
+## Spacing & Radius
+
+```
+Card / box border-radius:     10px
+Callout border-radius:         8px
+Input / button border-radius:  7px
+Map container radius:          6px
+
+Page gap (margin-bottom):    16px
+Card padding:             18–20px
+Callout padding:        14px 16px
+Metric tile padding:     18px 20px   min-height: 108px
+```
+
+---
+
+# UI Component Patterns
+
+## Page Hero
+
+Every tab starts with a hero banner naming the view and providing one-sentence context.
+
+```r
+div(
+  class = "page-hero",
+  h2("Tab Name"),
+  p("One-sentence description of what this view shows.")
+)
+```
+
+## Metric Strip
+
+Four KPI tiles in a responsive 4 → 2 → 1 column grid.
+
+```r
+div(
+  class = "metric-strip",
+  div(class = "metric-tile",
+    p(class = "metric-title", "YTD Cases"),
+    div(class = "metric-value", textOutput("kpi_ytd", inline = TRUE)),
+    div(class = "metric-note", "Cumulative this year across cached state rows")
+  )
+  # ... repeat ×4
+)
+```
+
+::: {.callout-tip}
+Value colour is driven by `nth-child` CSS — no inline styles needed. Tiles 1–4
+automatically receive blue, amber, green, and slate respectively.
+:::
+
+```css
+.metric-tile:nth-child(1) .metric-value { color: #2f6f8f; }
+.metric-tile:nth-child(2) .metric-value { color: #8a5a00; }
+.metric-tile:nth-child(3) .metric-value { color: #2f7d5c; }
+.metric-tile:nth-child(4) .metric-value { color: #5d5d76; }
+```
+
+## Info Callout
+
+Coloured information panel used on home and about pages.
+
+```r
+div(
+  class = "info-callout callout-overview",   # base + one variant modifier
+  h6("Section heading"),
+  p("Body text describing this information.")
+)
+```
+
+## Standard Box / Card
+
+```r
+bs4Dash::box(
+  width       = 12,       # Bootstrap column width (1–12)
+  title       = "Title",
+  status      = NULL,     # NULL removes the coloured header stripe
+  solidHeader = FALSE,
+  collapsible = TRUE,
+  # content
+)
+```
+
+## Resource Link Grid
+
+```r
+div(
+  class = "resource-grid",    # 2-col → 1-col responsive grid
+  tags$a(
+    class = "resource-link",
+    href = "https://...", target = "_blank",
+    strong("Link title"),
+    span("Short description of the destination.")
+  )
+)
+```
+
+---
+
+# Architecture
+
+## Module Wiring
+
+```
+app.R (UI + server)
+│
+├── mod_cache_server("cache")              ──► r_data, r_meta
+│
+├── mod_filters_server("filters",          ◄── r_data
+│     r_data = cache$r_data)              ──► r_filtered, r_latest
+│
+├── mod_dashboard_server("dashboard",      ◄── r_filtered, r_latest
+├── mod_map_server("map",                  ◄── r_latest
+├── mod_reports_server("reports",          ◄── r_filtered, r_latest, r_meta, filters
+└── mod_explorer_server("explorer",        ◄── r_filtered
+```
+
+**Key reactive types:**
+
+| Reactive | Contents | Consumers |
+|---|---|---|
+| `r_data` | Full cached dataset — all years, conditions, areas | Filters module |
+| `r_filtered` | Filtered by sidebar controls | Dashboard, Explorer, Reports |
+| `r_latest` | Latest MMWR week only | Map, Dashboard KPIs |
+| `r_meta` | Row count, `latest_week`, `latest_year`, `last_refreshed` | Navbar badge, Reports |
+
+## Reactive Data Flow
+
+```
+CDC API (httr2)
+    │
+    ▼
+data_utils::fetch_cdc_data()
+    │  normalise columns · coerce flags to NA · validate
+    ▼
+RDS cache  (data_cache/)
+    │
+    ▼
+mod_cache ──► r_data ──► mod_filters
+                              │
+                     ┌────────┴────────┐
+                     ▼                 ▼
+                r_filtered         r_latest
+                     │                 │
+          ┌──────────┼──────────┐      ├──► mod_map
+          ▼          ▼          ▼      └──► mod_dashboard (KPIs)
+    mod_dashboard  mod_explorer mod_reports
+
+mod_cache ──► r_meta ──► navbar badge · mod_reports
+```
+
+---
+
+# Key Code Patterns {#key-code-patterns}
+
+## API Fetch + Smart Cache
+
+```r
+# Always write two files: data RDS + meta RDS
+# Meta: rows, latest_week, latest_year, last_refreshed
+saveRDS(df,   DATA_CACHE_FILE)
+saveRDS(meta, DATA_META_FILE)
+
+# Smart refresh — fetch current year only, merge with cached history
+new_rows  <- fetch_cdc_data(year = CURRENT_YEAR)
+old_rows  <- readRDS(DATA_CACHE_FILE) |> filter(year < CURRENT_YEAR)
+combined  <- bind_rows(old_rows, new_rows)
+saveRDS(combined, DATA_CACHE_FILE)
+```
+
+## Numeric Flag Coercion
+
+CDC data embeds flag characters (`-`, `N`, `NC`, `U`) inside numeric columns.
+Always pass through `clean_num()` before any arithmetic:
+
+```r
+clean_num <- function(x) {
+  if (is.list(x)) {
+    x <- vapply(x, function(v) {
+      if (length(v) == 0 || is.null(v)) NA_character_ else as.character(v[[1]])
+    }, character(1))
+  }
+  x <- as.character(x)
+  x[x %in% c("-", "N", "NC", "U", "", NA)] <- NA_character_
+  suppressWarnings(as.numeric(x))
+}
+
+# In modules — use the vectorised wrappers:
+num_vec(x)   # column-wise coercion inside mutate()
+sum_num(x)   # safe aggregation — ignores NAs and list-columns
+int_vec(x)   # integer version of num_vec
+```
+
+## Leaflet Choropleth Map
+
+```r
+# ── 1. Load simplified geometry ONCE at module start (disk-cached) ──
+states_sf <- get_cached_states_map()   # downloads via tigris on first run
+
+# ── 2. Base map: empty shell rendered once ──────────────────────────
+output$state_map <- leaflet::renderLeaflet({
+  leaflet(options = leafletOptions(scrollWheelZoom = FALSE,
+                                   attributionControl = FALSE)) |>
+    addProviderTiles("CartoDB.PositronNoLabels",
+      options = providerTileOptions(opacity = 0.40)) |>
+    setView(lng = -96, lat = 38, zoom = 4)
+})
+
+# ── 3. All data updates go through leafletProxy (no re-render) ──────
+observe({
+  shinyjs::show("map_loading")
+  on.exit(shinyjs::delay(300, shinyjs::hide("map_loading")), add = TRUE)
+
+  proxy <- leafletProxy("state_map", session) |>
+    clearShapes() |>
+    clearControls()
+
+  proxy <- addPolygons(proxy, data = nodata_sf,
+    fillColor = "#dddde6", fillOpacity = 0.72,
+    color = "#ffffff", weight = 1.0, smoothFactor = 1.5, ...)
+
+  proxy <- addPolygons(proxy, data = data_sf,
+    fillColor = ~pal(map_value), fillOpacity = 0.88,
+    color = "#ffffff", weight = 1.2, smoothFactor = 1.5,
+    highlightOptions = highlightOptions(
+      weight = 2.8, color = "#2f6f8f", fillOpacity = 0.96,
+      bringToFront = TRUE), ...)
+
+  proxy <- addLegend(proxy, layerId = "map_legend",
+    position = "bottomright", pal = pal,
+    values = data_sf$map_value, title = metric_lbl,
+    labFormat = labelFormat(big.mark = ",", digits = 0), opacity = 0.88)
+})
+```
+
+**Adaptive zoom padding** for multi-state selection:
+
+```r
+lon_span <- bb[["xmax"]] - bb[["xmin"]]
+pad <- if (lon_span > 45) 1 else if (lon_span > 20) 2 else 3.5
+proxy <- fitBounds(proxy,
+  bb[["xmin"]] - pad, bb[["ymin"]] - pad,
+  bb[["xmax"]] + pad, bb[["ymax"]] + pad)
+```
+
+**Scope-aware state filter** — disable when Full US view is selected:
+
+```r
+observeEvent(input$map_scope, {
+  if (identical(input$map_scope, "all")) {
+    updateSelectizeInput(session, "map_states", selected = character(0))
+    shinyjs::disable("map_states")
+  } else {
+    shinyjs::enable("map_states")
+  }
+}, ignoreInit = FALSE)
+```
+
+## Leaflet Map Tooltip — Rich HTML {#tooltip-pattern}
+
+This tooltip pattern produces a polished, lively popover with a coloured dot
+indicator, a header separator, and a CSS-grid label/value layout. It was a
+standout feature of the Hantavirus Health Tracker.
+
+```r
+# Dot colour matches the active choropleth palette
+dot_color <- if (identical(fill_col, "current_wk_cases")) "#c0392b" else "#2f6f8f"
+
+make_tip <- function(area, map_value, ytd, wk, wk_num) {
+  htmltools::HTML(paste0(
+    # ── Outer container ──────────────────────────────────────────────────
+    "<div style='font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",",
+    "system-ui,sans-serif;font-size:13px;line-height:1.5;",
+    "min-width:200px;background:#ffffff'>",
+
+    # ── Header row: coloured dot + bold area name + separator ────────────
+    "<div style='display:flex;align-items:center;gap:8px;",
+    "padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid #f0f0f5'>",
+    "<span style='width:9px;height:9px;border-radius:50%;background:", dot_color,
+    ";flex-shrink:0;display:inline-block'></span>",
+    "<b style='font-size:13.5px;color:#1c1c28;font-weight:700'>",
+    htmltools::htmlEscape(area), "</b>",
+    "</div>",
+
+    # ── Data grid: two-column label / value pairs ────────────────────────
+    "<div style='display:grid;grid-template-columns:1fr auto;",
+    "gap:4px 18px;align-items:baseline'>",
+
+    "<span style='color:#8a8aa0;font-size:12px'>", metric_lbl, "</span>",
+    "<span style='font-weight:700;color:#1c1c28;text-align:right'>",
+    fmt_n(map_value), "</span>",
+
+    "<span style='color:#8a8aa0;font-size:12px'>YTD cases</span>",
+    "<span style='font-weight:600;color:#4a4a6a;text-align:right'>",
+    fmt_n(ytd), "</span>",
+
+    "<span style='color:#8a8aa0;font-size:12px'>Current week</span>",
+    "<span style='font-weight:600;color:#4a4a6a;text-align:right'>",
+    fmt_n(wk), "</span>",
+
+    "<span style='color:#8a8aa0;font-size:12px'>Latest MMWR wk</span>",
+    "<span style='font-weight:600;color:#4a4a6a;text-align:right'>",
+    if (is.na(wk_num)) "<span style='color:#8a8aa0'>--</span>"
+    else as.character(wk_num),
+    "</span>",
+    "</div></div>"
+  ))
+}
+
+# ── labelOptions: inline styles win — never use !important in .leaflet-tooltip ──
+label_opts <- leaflet::labelOptions(
+  style = list(
+    "background"    = "#ffffff",
+    "border"        = "1px solid #e5e5ea",
+    "border-radius" = "10px",
+    "box-shadow"    = "0 6px 24px rgba(0,0,0,0.13)",
+    "padding"       = "12px 16px"
+  ),
+  direction = "auto",
+  opacity   = 1
+)
+
+# ── Build one tooltip per row; pass list to label = ──────────────────────────
+data_labels <- lapply(seq_len(nrow(data_sf)), function(i) {
+  make_tip(data_sf$area[i], data_sf$map_value[i],
+           data_sf$ytd_cases[i], data_sf$current_wk_cases[i],
+           data_sf$metric_week[i])
+})
+
+addPolygons(proxy, ..., label = data_labels, labelOptions = label_opts)
+```
+
+**CSS rule that must NOT be broken:**
+
+```css
+/* ✅ correct — lets labelOptions() inline styles take full effect */
+.leaflet-tooltip { border-radius: 8px; }
+
+/* ❌ wrong — !important overrides inline styles from labelOptions */
+/* .leaflet-tooltip { background: transparent !important; } */
+```
+
+::: {.callout-tip}
+## Helper for NA display
+```r
+fmt_n <- function(x) {
+  ifelse(is.na(x),
+    "<span style='color:#8a8aa0'>--</span>",
+    scales::comma(x))
+}
+```
+Use this consistently so missing data renders as a muted `--` rather than `NA`.
+:::
+
+## Plotly Trend Charts
+
+Always build with `ggplot2` then convert — use a `text` aesthetic for tooltips
+to avoid plotly's default variable-name labels.
+
+```r
+p <- df |>
+  ggplot(aes(x = week, y = value, color = area,
+             text = paste0("Week: ", week, "<br>Area: ", area,
+                           "<br>Value: ", value))) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  facet_wrap(~year, scales = "free_y") +
+  scale_y_continuous(
+    labels = function(x) scales::comma(as.integer(x)),
+    breaks = int_breaks           # integer-only y-axis (no 0.5, 1.5 etc.)
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "none", panel.grid.minor = element_blank())
+
+ggplotly(p, tooltip = "text") |>
+  layout(showlegend = FALSE,
+         hoverlabel = list(font = list(
+           family = "Arial Black, Arial, sans-serif", size = 13))) |>
+  config(displaylogo = FALSE)
+```
+
+**Integer y-axis breaks helper** (case counts are always whole numbers):
+
+```r
+int_breaks <- function(x) {
+  br <- pretty(c(0, max(x, na.rm = TRUE)), n = 5)
+  unique(as.integer(br[br >= 0]))
+}
+```
+
+## PDF Report Generation
+
+```r
+shinybusy::show_modal_spinner(text = "Generating report…")
+on.exit(shinybusy::remove_modal_spinner(), add = TRUE)   # guaranteed cleanup
+
+output_path <- file.path(REPORT_DIR,
+  paste0("hantavirus_report_", Sys.Date(), ".pdf"))
+
+rmarkdown::render(
+  input       = "reports/template.Rmd",
+  output_file = output_path,
+  params      = list(data = r_filtered(), meta = r_meta()),
+  envir       = new.env(parent = globalenv())   # clean environment per render
+)
+```
+
+::: {.callout-warning}
+Do **not** call `show_modal_spinner` and `remove_modal_spinner` from within the
+same reactive observer without `on.exit`. Both messages arrive at the browser
+simultaneously and the spinner never visibly appears.
+:::
+
+## Map Proxy Loading Overlay
+
+`withSpinner` only covers the initial `renderLeaflet` call (a fast empty-shell
+render). All real work happens in the `observe` block via `leafletProxy` — which
+has no built-in loading indicator. The pattern below gives every proxy redraw a
+visible overlay.
+
+```r
+# ── UI — inside .load-frame (position: relative) ──
+div(
+  id    = ns("map_loading"),
+  class = "map-proxy-overlay",
+  div(class = "map-proxy-spinner")
+)
+
+# ── Server ──
+observe({
+  shinyjs::show("map_loading")
+  on.exit(shinyjs::delay(300, shinyjs::hide("map_loading")), add = TRUE)
+  # ... all leafletProxy draw calls ...
+})
+```
+
+```css
+.map-proxy-overlay {
+  display: none;              /* shinyjs::show() sets display:block */
+  position: absolute;
+  inset: 0;
+  background: rgba(245,245,247,0.72);
+  backdrop-filter: blur(3px);
+  z-index: 500;
+  border-radius: 6px;
+  padding-top: 270px;         /* centre in a 600 px map */
+  text-align: center;
+  pointer-events: none;       /* clicks pass through if timing runs long */
+}
+.map-proxy-spinner {
+  display: inline-block;
+  width: 34px; height: 34px;
+  border: 3px solid #e0eaf2;
+  border-top-color: #2f6f8f;
+  border-radius: 50%;
+  animation: map-spin 0.75s linear infinite;
+}
+@keyframes map-spin { to { transform: rotate(360deg); } }
+```
+
+::: {.callout-note}
+`shinyjs::delay(ms, expr)` is a browser-side `setTimeout`. All Shiny WebSocket
+messages (show overlay, clear shapes, add polygons, add legend, schedule hide)
+arrive at the browser together. The overlay shows first, leaflet draws within
+~100 ms, and 300 ms later the overlay fades — so the sequence always feels clean.
+:::
+
+## bs4Dashkit Sidebar Brand
+
+```r
+# ── styles.R ──────────────────────────────────────────────────────────
+app_titles <- dash_titles(
+  brand_text           = "Short Name",
+  app_name             = "Full Application Title",
+  icon                 = "virus",            # Font Awesome icon name
+  icon_shape           = "rounded",
+  icon_color           = "#1c1c28",
+  color                = "#f5f5f7",
+  spacing              = "0",
+  collapsed            = "text-only",        # MUST be "text-only" or "icon-text"
+  expanded             = "icon-text",        # for *_text params to take effect
+  collapsed_text       = "HHT",
+  expanded_text        = "Health Tracker",
+  expanded_text_weight = 700
+)
+
+# ── app.R header ──────────────────────────────────────────────────────
+bs4DashNavbar(
+  title  = app_titles$brand,                # ← must be $brand, not a plain string
+  leftUi = dash_nav_title("Full Title Here", align = "center")
+)
+
+# ── app.R body — FIRST item inside bs4DashBody ────────────────────────
+use_bs4Dashkit_core(app_titles, preset = "professional",
+                    collapsed_w = 4.2, expanded_w = 250)
+```
+
+---
+
+# globals.R Essentials
+
+Every tracker needs these five things in `globals.R`:
+
+```r
+# 1. Package guard — stops at startup with a clear install message
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+if (length(missing_packages) > 0)
+  stop("Missing packages: ", paste(missing_packages, collapse = ", "))
+
+# 2. Options
+options(tigris_use_cache     = TRUE)
+options(shiny.maxRequestSize = 50 * 1024^2)
+
+# 3. Directory scaffolding (idempotent)
+dir.create("data_cache", showWarnings = FALSE)
+dir.create("map_cache",  showWarnings = FALSE)
+dir.create("reports",    showWarnings = FALSE)
+
+# 4. State lookup table — built once at load time
+STATE_ABBR_LOOKUP <- dplyr::bind_rows(
+  tibble::tibble(area = state.name, state_abbr = state.abb),
+  tibble::tibble(area = "District of Columbia", state_abbr = "DC")
+)
+
+# 5. NULL-safe coalesce — used throughout every module
+`%||%` <- function(x, y) {
+  if (is.null(x) || (length(x) == 1 && is.na(x))) y else x
+}
+```
+
+---
+
+# New Tracker Checklist {#new-tracker-checklist}
+
+Use this section when starting a tracker for a new condition or dataset.
+
+## Setup
+
+- [ ] Copy `globals.R`, `styles.R`, `data_utils.R`, `map_utils.R`, `report_utils.R`
+- [ ] Update `required_packages` for any new data-source packages
+- [ ] Set `CDC_API_URL` and column names to match the new dataset
+- [ ] Update `AREA_NAME_LOOKUP` if the new data uses different region name formats
+- [ ] Adjust `YEAR_CHOICES` if the historical range differs
+
+## Branding
+
+- [ ] Update `app_titles` in `styles.R` — `brand_text`, `app_name`, `icon`, `collapsed_text`, `expanded_text`
+- [ ] Set `collapsed = "text-only"` and `expanded = "icon-text"` explicitly
+- [ ] Update `dash_nav_title(...)` in `app.R`
+- [ ] Change `title = "..."` in `bs4DashPage`
+- [ ] Confirm `title = app_titles$brand` (not a plain string) in `bs4DashNavbar`
+
+## Home Tab
+
+- [ ] Rewrite `page-hero` copy for the new condition
+- [ ] Rewrite info callouts (overview, clinical, geography, prevention, navigate)
+- [ ] Update disease stat row values (fatality rate, incubation period, first outbreak)
+- [ ] Update resource links to condition-specific CDC / surveillance pages
+
+## Explorer Module (`mod_explorer.R`)
+
+- [ ] Confirm year and week filter choices populate from `r_filtered()` not hard-coded values
+- [ ] Confirm the row count badge reflects local filters (not global filter row count)
+
+## Data Module (`mod_cache.R`)
+
+- [ ] Update column display names if NNDSS fields differ for the new condition
+- [ ] Adjust smart-refresh year logic if the API uses a different date field
+
+## Filters Module (`mod_filters.R`)
+
+- [ ] Confirm `condition` values match what the new dataset returns
+- [ ] Adjust default year range if data starts before 2020
+
+## Map Module (`mod_map.R`)
+
+- [ ] Confirm `geography_type == "State"` matches the new dataset's geography column
+- [ ] Adjust `ytd_cases` / `current_wk_cases` column names if different
+- [ ] Test adaptive-padding zoom with the new data's geographic spread
+- [ ] Verify tooltip `dot_color` values match the new palette
+
+## Dashboard Module (`mod_dashboard.R`)
+
+- [ ] Update condition regex in `weekly_plot()` to match new condition names
+- [ ] Confirm `cum_ytd_current_year` and `current_week` column names
+
+## Reports Module (`mod_reports.R`)
+
+- [ ] Update `.Rmd` template title, condition name, and CDC references
+- [ ] Update email draft subject line and body copy
+
+## Final QA
+
+- [ ] Collapse / expand sidebar — confirm short and long title swap works
+- [ ] Switch Map scope — confirm state filter disables in Full US view
+- [ ] Select 1, 3, and 6+ states — confirm adaptive padding zoom levels differ
+- [ ] Hover a map state — confirm tooltip shows coloured dot, header separator, grid layout
+- [ ] Load map with data — confirm legend appears at bottom-right
+- [ ] Generate PDF — confirm spinner shows and file downloads cleanly
+- [ ] Resize to 1200 px and 700 px — confirm metric strip stacks correctly
+- [ ] Clear browser cache and reload — confirm all spinners show on first load
+
+---
+
+# Common Pitfalls
+
+::: {.callout-warning}
+## bs4DashNavbar title must be `app_titles$brand`
+Passing a plain string breaks the sidebar brand mode — the CSS and JS that drive
+collapsed/expanded text swapping need the structured HTML elements
+(`.dash-brand-icon`, `.dash-brand-label`) that `dash_titles()` generates.
+
+```r
+# ❌ wrong
+bs4DashNavbar(title = "My Tracker", ...)
+
+# ✅ correct
+bs4DashNavbar(title = app_titles$brand, ...)
+```
+:::
+
+::: {.callout-warning}
+## bs4Dashkit `collapsed_text` is silently ignored with default mode
+`collapsed = "icon-only"` (the default) sets `TEXT_COLLAPSED = false` in the
+package JS, discarding `collapsed_text` regardless of its value. Always set the
+mode explicitly when providing text params.
+
+```r
+dash_titles(
+  collapsed      = "text-only",   # required for collapsed_text to render
+  expanded       = "icon-text",   # required for expanded_text to render
+  collapsed_text = "HHT",
+  expanded_text  = "Health Tracker"
+)
+```
+:::
+
+::: {.callout-warning}
+## Leaflet tooltip background override
+Never add `background: ... !important` to `.leaflet-tooltip` in your CSS.
+It overrides the inline styles from `labelOptions()`, making the tooltip
+background invisible.
+
+```css
+/* ✅ safe — no !important on background */
+.leaflet-tooltip { border-radius: 8px; }
+```
+:::
+
+::: {.callout-warning}
+## Plotly y-axis decimal breaks on case counts
+`ggplot2` default breaks include 0.5, 1.5 etc. Case counts are whole numbers —
+always use the `int_breaks` helper.
+
+```r
+scale_y_continuous(
+  labels = function(x) scales::comma(as.integer(x)),
+  breaks = int_breaks
+)
+```
+:::
+
+::: {.callout-tip}
+## `shinyjs` in modules
+Call `useShinyjs()` once globally (inside `bs4DashBody` in `app.R`). Inside
+any module server, `shinyjs::disable("input_id")` / `shinyjs::enable(...)` will
+automatically resolve the correct namespaced element — no manual `session$ns()`
+needed.
+:::
+
+::: {.callout-tip}
+## `clearControls()` is safe for the leaflet zoom control
+`clearControls()` only removes controls added via R/Shiny proxy methods. The
+native leaflet zoom widget is initialised by leaflet's own JavaScript and is
+unaffected.
+:::

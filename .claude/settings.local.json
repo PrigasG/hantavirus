@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-Content \"C:\\\\Users\\\\priga\\\\Downloads\\\\hantavirus\\\\hantavirus\\\\R\\\\mod_dashboard.R\")",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"parse\\('C:/Users/priga/Downloads/hantavirus/hantavirus/R/mod_dashboard.R'\\); cat\\('OK\\\\n'\\)\")",
+      "Bash('C:/Program Files/R/R-4.5.1/bin/Rscript.exe' -e ' *)",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"library\\(bs4Dash\\); cat\\(format\\(bs4DashNavbar\\(title='HHT'\\)\\)\\)\")",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"library\\(bs4Dash\\); cat\\(deparse\\(body\\(bs4DashNavbar\\)\\)\\)\")",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"parse\\('C:/Users/priga/Downloads/hantavirus/hantavirus/app.R'\\); cat\\('OK\\\\n'\\)\")",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"library\\(bs4Dashkit\\); ?dash_titles\")",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"library\\(bs4Dashkit\\); print\\(dash_titles\\)\")",
+      "Bash(\"C:/Program Files/R/R-4.5.1/bin/Rscript.exe\" -e \"library\\(bs4Dashkit\\); cat\\(deparse\\(use_dash_sidebar_brand_mode\\)\\)\")",
+      "Bash(find \"C:/Users/priga/AppData/Local/R/win-library\" -path \"*/bs4Dashkit*\" -name \"*.R\" 2>/dev/null | head -20)"
+    ]
+  }
+}
